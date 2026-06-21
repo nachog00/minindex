@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 use std::thread;
 use std::time::Duration;
+use url::Url;
 
 use crate::model::{BlockProfile, BlockSource};
 use crate::parser;
@@ -10,9 +11,9 @@ pub struct RpcSource {
 }
 
 impl RpcSource {
-    pub fn new(url: &str) -> Self {
+    pub fn new(url: &Url) -> Self {
         Self {
-            client: Client::new(url),
+            client: Client::new(url.as_str()),
         }
     }
 }

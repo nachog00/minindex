@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use rusqlite::{params, Connection};
 
 use crate::model::{BlockProfile, IndexStore};
@@ -7,7 +9,7 @@ pub struct SqliteStore {
 }
 
 impl SqliteStore {
-    pub fn open(path: &str) -> Result<Self, String> {
+    pub fn open(path: &Path) -> Result<Self, String> {
         let conn = Connection::open(path).map_err(|e| format!("sqlite open: {e}"))?;
 
         conn.execute_batch(
