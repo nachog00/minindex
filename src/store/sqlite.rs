@@ -2,7 +2,8 @@ use std::path::Path;
 
 use rusqlite::{params, Connection};
 
-use crate::model::{BlockProfile, IndexStore};
+use super::IndexStore;
+use crate::model::BlockProfile;
 
 pub struct SqliteStore {
     conn: Connection,

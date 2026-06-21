@@ -1,4 +1,4 @@
-/// Per-block object counts — the core data unit of the index.
+/// Per-block chain object counts — the core data unit of the index.
 pub struct BlockProfile {
     pub height: u32,
     pub txs: u32,
@@ -14,16 +14,4 @@ pub struct BlockProfile {
     pub sapling_outputs: u32,
     pub orchard_txs: u32,
     pub orchard_actions: u32,
-}
-
-/// Provides block data from some source (RPC, state DB, etc).
-pub trait BlockSource {
-    fn tip_height(&self) -> Result<u32, String>;
-    fn fetch_batch(&self, start: u32, count: u32) -> Result<Vec<BlockProfile>, String>;
-}
-
-/// Persists indexed block profiles (SQLite, CSV, etc).
-pub trait IndexStore {
-    fn last_height(&self) -> Result<Option<u32>, String>;
-    fn insert_batch(&mut self, profiles: &[BlockProfile]) -> Result<(), String>;
 }

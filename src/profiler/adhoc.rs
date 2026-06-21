@@ -1,6 +1,25 @@
+//! Ad-hoc Zcash block parser — hand-rolled, no external dependencies.
+//!
+//! Handles transaction versions 1-5 (pre-Overwinter through NU5).
+//! Counts chain objects by skipping over cryptographic data and only
+//! tracking counts and sizes relevant to the block profile.
+//!
+//! This is a best-effort implementation based on the Zcash protocol spec.
+//! For a trusted alternative, swap this adapter for one backed by
+//! zebra-chain or zcash_primitives parsing.
+
 use std::io::{self, Cursor, Read};
 
+use super::BlockProfiler;
 use crate::model::BlockProfile;
+
+pub struct AdHocProfiler;
+
+impl BlockProfiler for AdHocProfiler {
+    fn profile(&self, raw: &[u8], height: u32) -> Result<BlockProfile, String> {
+        parse_block(raw, height)
+    }
+}
 
 // Mainnet Equihash(200,9) block header:
 //   version(4) + prev_block(32) + merkle_root(32) + block_commitments(32)
@@ -8,7 +27,7 @@ use crate::model::BlockProfile;
 //   = 1487 bytes
 const BLOCK_HEADER_SIZE: u64 = 1487;
 
-pub fn parse_block(raw: &[u8], height: u32) -> Result<BlockProfile, String> {
+fn parse_block(raw: &[u8], height: u32) -> Result<BlockProfile, String> {
     let mut c = Cursor::new(raw);
     c.set_position(BLOCK_HEADER_SIZE);
 
@@ -47,6 +66,8 @@ pub fn parse_block(raw: &[u8], height: u32) -> Result<BlockProfile, String> {
     Ok(bp)
 }
 
+// --- Transaction dispatch ---
+
 fn parse_tx(r: &mut Cursor<&[u8]>, bp: &mut BlockProfile) -> io::Result<()> {
     let header = read_u32(r)?;
     let overwinter = header & 0x8000_0000 != 0;
@@ -71,37 +92,33 @@ fn parse_tx(r: &mut Cursor<&[u8]>, bp: &mut BlockProfile) -> io::Result<()> {
 
 // --- Transaction version handlers ---
 
-// V1: transparent + locktime
 fn parse_v1(r: &mut Cursor<&[u8]>, bp: &mut BlockProfile) -> io::Result<()> {
     parse_transparent(r, bp)?;
     skip(r, 4) // lock_time
 }
 
-// V2: transparent + locktime + joinsplits(PHGR13)
 fn parse_v2(r: &mut Cursor<&[u8]>, bp: &mut BlockProfile) -> io::Result<()> {
     parse_transparent(r, bp)?;
     skip(r, 4)?; // lock_time
-    parse_joinsplits(r, bp, 296) // PHGR13 proofs
+    parse_joinsplits(r, bp, 296) // PHGR13
 }
 
-// V3 (Overwinter): transparent + locktime + expiry + joinsplits(PHGR13)
 fn parse_v3(r: &mut Cursor<&[u8]>, bp: &mut BlockProfile) -> io::Result<()> {
     parse_transparent(r, bp)?;
     skip(r, 4 + 4)?; // lock_time + expiryHeight
-    parse_joinsplits(r, bp, 296) // PHGR13 proofs
+    parse_joinsplits(r, bp, 296) // PHGR13
 }
 
-// V4 (Sapling): transparent + locktime + expiry + sapling + joinsplits(Groth16)
 fn parse_v4(r: &mut Cursor<&[u8]>, bp: &mut BlockProfile) -> io::Result<()> {
     parse_transparent(r, bp)?;
     skip(r, 4 + 4)?; // lock_time + expiryHeight
     skip(r, 8)?; // valueBalanceSapling (always present in v4)
 
-    // Sapling spends: cv(32)+anchor(32)+nullifier(32)+rk(32)+proof(192)+sig(64) = 384
+    // SpendDescription: cv(32)+anchor(32)+nf(32)+rk(32)+proof(192)+sig(64) = 384
     let n_spends = read_compact_size(r)? as u32;
     skip(r, 384 * n_spends as usize)?;
 
-    // Sapling outputs: cv(32)+cmu(32)+epk(32)+enc(580)+out(80)+proof(192) = 948
+    // OutputDescription: cv(32)+cmu(32)+epk(32)+enc(580)+out(80)+proof(192) = 948
     let n_outputs = read_compact_size(r)? as u32;
     skip(r, 948 * n_outputs as usize)?;
 
@@ -111,7 +128,7 @@ fn parse_v4(r: &mut Cursor<&[u8]>, bp: &mut BlockProfile) -> io::Result<()> {
         bp.sapling_outputs += n_outputs;
     }
 
-    parse_joinsplits(r, bp, 192)?; // Groth16 proofs in v4
+    parse_joinsplits(r, bp, 192)?; // Groth16 in v4
 
     if n_spends > 0 || n_outputs > 0 {
         skip(r, 64)?; // bindingSigSapling
@@ -120,15 +137,12 @@ fn parse_v4(r: &mut Cursor<&[u8]>, bp: &mut BlockProfile) -> io::Result<()> {
     Ok(())
 }
 
-// V5 (NU5 / ZIP-225): reordered fields, sapling + orchard
 fn parse_v5(r: &mut Cursor<&[u8]>, bp: &mut BlockProfile) -> io::Result<()> {
     skip(r, 4 + 4 + 4)?; // nConsensusBranchId + lock_time + expiryHeight
 
     parse_transparent(r, bp)?;
 
-    // --- Sapling (compact layout in v5) ---
-
-    // SpendDescriptionV5: cv(32)+nullifier(32)+rk(32) = 96
+    // SpendDescriptionV5: cv(32)+nf(32)+rk(32) = 96
     let n_spends = read_compact_size(r)? as u32;
     skip(r, 96 * n_spends as usize)?;
 
@@ -152,8 +166,6 @@ fn parse_v5(r: &mut Cursor<&[u8]>, bp: &mut BlockProfile) -> io::Result<()> {
     if has_sapling {
         skip(r, 64)?; // bindingSigSapling
     }
-
-    // --- Orchard ---
 
     // OrchardAction: cv(32)+nf(32)+rk(32)+cmx(32)+epk(32)+enc(580)+out(80) = 820
     let n_actions = read_compact_size(r)? as u32;
@@ -187,7 +199,7 @@ fn parse_transparent(r: &mut Cursor<&[u8]>, bp: &mut BlockProfile) -> io::Result
     let n_vout = read_compact_size(r)? as u32;
     let mut script_bytes = 0u64;
     for _ in 0..n_vout {
-        skip(r, 8)?; // value (i64)
+        skip(r, 8)?; // value
         let slen = read_compact_size(r)?;
         script_bytes += slen;
         skip(r, slen as usize)?;
@@ -216,19 +228,13 @@ fn parse_joinsplits(
     bp.sprout_txs += 1;
     bp.sprout_joinsplits += n;
 
-    // Per joinsplit:
-    //   vpub_old(8) + vpub_new(8) + anchor(32) + nullifiers(2*32)
-    //   + commitments(2*32) + ephemeralKey(32) + randomSeed(32)
-    //   + vmacs(2*32) + zkproof(var) + encCiphertexts(2*601)
     let per_js = 8 + 8 + 32 + 64 + 64 + 32 + 32 + 64 + proof_size + 1202;
     skip(r, per_js * n as usize)?;
-
-    // joinSplitPubKey(32) + joinSplitSig(64)
-    skip(r, 32 + 64)?;
+    skip(r, 32 + 64)?; // joinSplitPubKey + joinSplitSig
     Ok(())
 }
 
-// --- Primitives ---
+// --- Binary primitives ---
 
 fn read_compact_size(r: &mut Cursor<&[u8]>) -> io::Result<u64> {
     let b = read_u8(r)?;

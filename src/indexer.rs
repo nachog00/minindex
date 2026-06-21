@@ -1,9 +1,19 @@
+use std::sync::Arc;
 use std::time::Instant;
 use tracing::{error, info};
 
-use crate::model::{BlockSource, IndexStore};
+use crate::profiler::BlockProfiler;
+use crate::source::ChainSource;
+use crate::store::IndexStore;
+use crate::worker::WorkerPool;
 
-pub fn run(source: &dyn BlockSource, store: &mut dyn IndexStore, batch_size: u32) {
+pub fn run(
+    source: Arc<dyn ChainSource>,
+    profiler: Arc<dyn BlockProfiler>,
+    store: &mut dyn IndexStore,
+    num_workers: u32,
+    batch_size: u32,
+) {
     let start = store
         .last_height()
         .expect("failed to query last height")
@@ -18,15 +28,17 @@ pub fn run(source: &dyn BlockSource, store: &mut dyn IndexStore, batch_size: u32
     }
 
     let total = tip - start + 1;
-    info!(start, tip, total, batch_size, "starting scan");
+    info!(start, tip, total, batch_size, num_workers, "starting scan");
 
+    let pool = WorkerPool::new(source, profiler, num_workers);
     let clock = Instant::now();
     let mut height = start;
+    let mut last_log = Instant::now();
 
     while height <= tip {
         let count = batch_size.min(tip - height + 1);
 
-        let profiles = match source.fetch_batch(height, count) {
+        let profiles = match pool.fetch_batch(height, count) {
             Ok(p) => p,
             Err(e) => {
                 error!(height, error = %e, "fetch failed");
@@ -41,10 +53,9 @@ pub fn run(source: &dyn BlockSource, store: &mut dyn IndexStore, batch_size: u32
 
         height += count;
 
-        let done = (height - start) as f64;
-        let elapsed = clock.elapsed().as_secs_f64();
-        if elapsed > 0.0 && (height - start) % (batch_size * 10) == 0 {
-            let rate = done / elapsed;
+        if last_log.elapsed().as_secs_f64() >= 10.0 {
+            let elapsed = clock.elapsed().as_secs_f64();
+            let rate = (height - start) as f64 / elapsed;
             let eta_min = (tip + 1 - height) as f64 / rate / 60.0;
             let pct = height as f64 / tip as f64 * 100.0;
             info!(
@@ -55,6 +66,7 @@ pub fn run(source: &dyn BlockSource, store: &mut dyn IndexStore, batch_size: u32
                 eta_min = format!("{eta_min:.0}"),
                 "progress"
             );
+            last_log = Instant::now();
         }
     }
 
