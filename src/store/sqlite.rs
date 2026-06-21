@@ -85,6 +85,12 @@ impl IndexStore for SqliteStore {
         tx.commit().map_err(|e| format!("sqlite commit: {e}"))
     }
 
+    fn block_count(&self) -> Result<u64, String> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM blocks", [], |row| row.get(0))
+            .map_err(|e| format!("sqlite block_count: {e}"))
+    }
+
     fn range_profile(&self, start: u32, end: u32) -> Result<RangeProfile, String> {
         self.conn
             .query_row(
