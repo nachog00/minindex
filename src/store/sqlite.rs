@@ -3,7 +3,7 @@ use std::path::Path;
 use rusqlite::{params, Connection};
 
 use super::IndexStore;
-use crate::model::BlockProfile;
+use crate::model::{BlockProfile, RangeProfile};
 
 pub struct SqliteStore {
     conn: Connection,
@@ -83,5 +83,47 @@ impl IndexStore for SqliteStore {
             }
         }
         tx.commit().map_err(|e| format!("sqlite commit: {e}"))
+    }
+
+    fn range_profile(&self, start: u32, end: u32) -> Result<RangeProfile, String> {
+        self.conn
+            .query_row(
+                "SELECT
+                    COUNT(*),
+                    COALESCE(SUM(txs), 0),
+                    COALESCE(SUM(transparent_txs), 0),
+                    COALESCE(SUM(vins), 0),
+                    COALESCE(SUM(vouts), 0),
+                    COALESCE(SUM(vin_scriptsig_bytes), 0),
+                    COALESCE(SUM(vout_script_bytes), 0),
+                    COALESCE(SUM(sprout_txs), 0),
+                    COALESCE(SUM(sprout_joinsplits), 0),
+                    COALESCE(SUM(sapling_txs), 0),
+                    COALESCE(SUM(sapling_spends), 0),
+                    COALESCE(SUM(sapling_outputs), 0),
+                    COALESCE(SUM(orchard_txs), 0),
+                    COALESCE(SUM(orchard_actions), 0)
+                FROM blocks WHERE height BETWEEN ?1 AND ?2",
+                params![start, end],
+                |row| {
+                    Ok(RangeProfile {
+                        blocks: row.get(0)?,
+                        txs: row.get(1)?,
+                        transparent_txs: row.get(2)?,
+                        vins: row.get(3)?,
+                        vouts: row.get(4)?,
+                        vin_scriptsig_bytes: row.get(5)?,
+                        vout_script_bytes: row.get(6)?,
+                        sprout_txs: row.get(7)?,
+                        sprout_joinsplits: row.get(8)?,
+                        sapling_txs: row.get(9)?,
+                        sapling_spends: row.get(10)?,
+                        sapling_outputs: row.get(11)?,
+                        orchard_txs: row.get(12)?,
+                        orchard_actions: row.get(13)?,
+                    })
+                },
+            )
+            .map_err(|e| format!("sqlite range_profile: {e}"))
     }
 }

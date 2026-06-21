@@ -1,4 +1,5 @@
 mod cli;
+mod cost_model;
 mod indexer;
 mod model;
 mod profiler;
