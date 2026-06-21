@@ -1,5 +1,6 @@
 use serde_json::{json, Value};
-use std::thread;
+use std::sync::mpsc;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use url::Url;
 
@@ -7,40 +8,70 @@ use crate::model::{BlockProfile, BlockSource};
 use crate::parser;
 
 pub struct RpcSource {
-    client: Client,
+    work_tx: mpsc::Sender<u32>,
+    result_rx: mpsc::Receiver<Result<BlockProfile, String>>,
+    _workers: Vec<JoinHandle<()>>,
+    url: String,
 }
 
 impl RpcSource {
-    pub fn new(url: &Url) -> Self {
+    pub fn new(url: &Url, num_workers: u32) -> Self {
+        let (work_tx, work_rx) = mpsc::channel::<u32>();
+        let (result_tx, result_rx) = mpsc::channel();
+        let work_rx = std::sync::Arc::new(std::sync::Mutex::new(work_rx));
+
+        let mut workers = Vec::with_capacity(num_workers as usize);
+        for _ in 0..num_workers {
+            let work_rx = work_rx.clone();
+            let result_tx = result_tx.clone();
+            let url = url.as_str().to_string();
+
+            workers.push(thread::spawn(move || {
+                let client = Client::new(&url);
+                loop {
+                    let height = match work_rx.lock().unwrap().recv() {
+                        Ok(h) => h,
+                        Err(_) => return, // channel closed, shutdown
+                    };
+                    let result = client
+                        .get_raw_block(height)
+                        .and_then(|raw| parser::parse_block(&raw, height));
+                    if result_tx.send(result).is_err() {
+                        return;
+                    }
+                }
+            }));
+        }
+
         Self {
-            client: Client::new(url.as_str()),
+            work_tx,
+            result_rx,
+            _workers: workers,
+            url: url.as_str().to_string(),
         }
     }
 }
 
 impl BlockSource for RpcSource {
     fn tip_height(&self) -> Result<u32, String> {
-        self.client.get_block_count()
+        Client::new(&self.url).get_block_count()
     }
 
     fn fetch_batch(&self, start: u32, count: u32) -> Result<Vec<BlockProfile>, String> {
+        for height in start..start + count {
+            self.work_tx
+                .send(height)
+                .map_err(|_| "worker pool shut down".to_string())?;
+        }
+
         let mut results = Vec::with_capacity(count as usize);
-
-        thread::scope(|s| {
-            let handles: Vec<_> = (start..start + count)
-                .map(|height| {
-                    s.spawn(move || -> Result<BlockProfile, String> {
-                        let raw = self.client.get_raw_block(height)?;
-                        parser::parse_block(&raw, height)
-                    })
-                })
-                .collect();
-
-            for handle in handles {
-                results.push(handle.join().map_err(|_| "thread panicked".to_string())??);
-            }
-            Ok::<_, String>(())
-        })?;
+        for _ in 0..count {
+            results.push(
+                self.result_rx
+                    .recv()
+                    .map_err(|_| "worker pool shut down".to_string())??,
+            );
+        }
 
         results.sort_by_key(|bp| bp.height);
         Ok(results)

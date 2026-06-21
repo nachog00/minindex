@@ -14,7 +14,11 @@ pub struct Config {
     #[arg(long, default_value = "minindex.db")]
     pub db: PathBuf,
 
-    /// Blocks fetched in parallel per round
-    #[arg(long, default_value_t = 64, value_parser = clap::value_parser!(u32).range(1..=512))]
+    /// Number of persistent RPC worker threads
+    #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..=128))]
+    pub workers: u32,
+
+    /// Blocks written to SQLite per transaction
+    #[arg(long, default_value_t = 128, value_parser = clap::value_parser!(u32).range(1..=4096))]
     pub batch_size: u32,
 }

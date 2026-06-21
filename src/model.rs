@@ -17,7 +17,7 @@ pub struct BlockProfile {
 }
 
 /// Provides block data from some source (RPC, state DB, etc).
-pub trait BlockSource: Sync {
+pub trait BlockSource {
     fn tip_height(&self) -> Result<u32, String>;
     fn fetch_batch(&self, start: u32, count: u32) -> Result<Vec<BlockProfile>, String>;
 }
