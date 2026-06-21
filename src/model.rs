@@ -37,3 +37,22 @@ pub struct RangeProfile {
     pub orchard_txs: u64,
     pub orchard_actions: u64,
 }
+
+impl RangeProfile {
+    pub fn accumulate(&mut self, bp: &BlockProfile) {
+        self.blocks += 1;
+        self.txs += bp.txs as u64;
+        self.transparent_txs += bp.transparent_txs as u64;
+        self.vins += bp.vins as u64;
+        self.vouts += bp.vouts as u64;
+        self.vin_scriptsig_bytes += bp.vin_scriptsig_bytes;
+        self.vout_script_bytes += bp.vout_script_bytes;
+        self.sprout_txs += bp.sprout_txs as u64;
+        self.sprout_joinsplits += bp.sprout_joinsplits as u64;
+        self.sapling_txs += bp.sapling_txs as u64;
+        self.sapling_spends += bp.sapling_spends as u64;
+        self.sapling_outputs += bp.sapling_outputs as u64;
+        self.orchard_txs += bp.orchard_txs as u64;
+        self.orchard_actions += bp.orchard_actions as u64;
+    }
+}

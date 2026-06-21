@@ -8,6 +8,7 @@ pub trait IndexStore {
     fn block_count(&self) -> Result<u64, ReadError>;
     fn insert_batch(&mut self, profiles: &[BlockProfile]) -> Result<(), WriteError>;
     fn range_profile(&self, start: u32, end: u32) -> Result<RangeProfile, ReadError>;
+    fn for_each_block(&self, f: &mut dyn FnMut(&BlockProfile)) -> Result<(), ReadError>;
 
     /// True if the index is contiguous from genesis to `last_height`.
     fn is_contiguous(&self) -> Result<bool, ReadError> {

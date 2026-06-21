@@ -92,6 +92,47 @@ impl IndexStore for SqliteStore {
         tx.commit().map_err(|e| WriteError(format!("commit: {e}")))
     }
 
+    fn for_each_block(&self, f: &mut dyn FnMut(&BlockProfile)) -> Result<(), ReadError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT height, txs, transparent_txs, vins, vouts,
+                        vin_scriptsig_bytes, vout_script_bytes,
+                        sprout_txs, sprout_joinsplits,
+                        sapling_txs, sapling_spends, sapling_outputs,
+                        orchard_txs, orchard_actions
+                 FROM blocks ORDER BY height",
+            )
+            .map_err(|e| ReadError(e.to_string()))?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(BlockProfile {
+                    height: row.get(0)?,
+                    txs: row.get(1)?,
+                    transparent_txs: row.get(2)?,
+                    vins: row.get(3)?,
+                    vouts: row.get(4)?,
+                    vin_scriptsig_bytes: row.get(5)?,
+                    vout_script_bytes: row.get(6)?,
+                    sprout_txs: row.get(7)?,
+                    sprout_joinsplits: row.get(8)?,
+                    sapling_txs: row.get(9)?,
+                    sapling_spends: row.get(10)?,
+                    sapling_outputs: row.get(11)?,
+                    orchard_txs: row.get(12)?,
+                    orchard_actions: row.get(13)?,
+                })
+            })
+            .map_err(|e| ReadError(e.to_string()))?;
+
+        for row in rows {
+            let bp = row.map_err(|e| ReadError(e.to_string()))?;
+            f(&bp);
+        }
+        Ok(())
+    }
+
     fn range_profile(&self, start: u32, end: u32) -> Result<RangeProfile, ReadError> {
         self.conn
             .query_row(
