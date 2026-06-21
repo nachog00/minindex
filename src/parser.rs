@@ -1,20 +1,6 @@
 use std::io::{self, Cursor, Read};
 
-pub struct BlockProfile {
-    pub txs: u32,
-    pub transparent_txs: u32,
-    pub vins: u32,
-    pub vouts: u32,
-    pub vin_scriptsig_bytes: u64,
-    pub vout_script_bytes: u64,
-    pub sprout_txs: u32,
-    pub sprout_joinsplits: u32,
-    pub sapling_txs: u32,
-    pub sapling_spends: u32,
-    pub sapling_outputs: u32,
-    pub orchard_txs: u32,
-    pub orchard_actions: u32,
-}
+use crate::model::BlockProfile;
 
 // Mainnet Equihash(200,9) block header:
 //   version(4) + prev_block(32) + merkle_root(32) + block_commitments(32)
@@ -29,6 +15,7 @@ pub fn parse_block(raw: &[u8], height: u32) -> Result<BlockProfile, String> {
     let tx_count = read_compact_size(&mut c).map_err(|e| err(height, "tx_count", e))?;
 
     let mut bp = BlockProfile {
+        height,
         txs: tx_count as u32,
         transparent_txs: 0,
         vins: 0,

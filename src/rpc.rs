@@ -2,17 +2,63 @@ use serde_json::{json, Value};
 use std::thread;
 use std::time::Duration;
 
-pub struct Client {
+use crate::model::{BlockProfile, BlockSource};
+use crate::parser;
+
+pub struct RpcSource {
+    client: Client,
+}
+
+impl RpcSource {
+    pub fn new(url: &str) -> Self {
+        Self {
+            client: Client::new(url),
+        }
+    }
+}
+
+impl BlockSource for RpcSource {
+    fn tip_height(&self) -> Result<u32, String> {
+        self.client.get_block_count()
+    }
+
+    fn fetch_batch(&self, start: u32, count: u32) -> Result<Vec<BlockProfile>, String> {
+        let mut results = Vec::with_capacity(count as usize);
+
+        thread::scope(|s| {
+            let handles: Vec<_> = (start..start + count)
+                .map(|height| {
+                    s.spawn(move || -> Result<BlockProfile, String> {
+                        let raw = self.client.get_raw_block(height)?;
+                        parser::parse_block(&raw, height)
+                    })
+                })
+                .collect();
+
+            for handle in handles {
+                results.push(handle.join().map_err(|_| "thread panicked".to_string())??);
+            }
+            Ok::<_, String>(())
+        })?;
+
+        results.sort_by_key(|bp| bp.height);
+        Ok(results)
+    }
+}
+
+// --- JSON-RPC client ---
+
+struct Client {
     url: String,
     agent: ureq::Agent,
 }
 
 impl Client {
-    pub fn new(url: &str) -> Self {
+    fn new(url: &str) -> Self {
         Self {
             url: url.to_string(),
             agent: ureq::AgentBuilder::new()
-                .timeout_read(Duration::from_secs(30))
+                .timeout_read(Duration::from_secs(60))
                 .timeout_write(Duration::from_secs(10))
                 .build(),
         }
@@ -60,16 +106,14 @@ impl Client {
         unreachable!()
     }
 
-    pub fn get_block_count(&self) -> Result<u32, String> {
+    fn get_block_count(&self) -> Result<u32, String> {
         self.call("getblockcount", &[])?
             .as_u64()
             .map(|n| n as u32)
             .ok_or_else(|| "getblockcount: unexpected response".into())
     }
 
-    pub fn get_raw_block(&self, height: u32) -> Result<Vec<u8>, String> {
-        // Zebra accepts height as a string in getblock.
-        // For zcashd compatibility, switch to getblockhash() + getblock(hash, 0).
+    fn get_raw_block(&self, height: u32) -> Result<Vec<u8>, String> {
         let result =
             self.call_with_retry("getblock", &[json!(height.to_string()), json!(0)])?;
         let hex_str = result
