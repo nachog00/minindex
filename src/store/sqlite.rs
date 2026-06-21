@@ -2,7 +2,7 @@ use std::path::Path;
 
 use rusqlite::{params, Connection};
 
-use super::IndexStore;
+use super::{IndexStore, ReadError, WriteError};
 use crate::model::{BlockProfile, RangeProfile};
 
 pub struct SqliteStore {
@@ -10,15 +10,16 @@ pub struct SqliteStore {
 }
 
 impl SqliteStore {
-    pub fn open(path: &Path) -> Result<Self, String> {
-        let conn = Connection::open(path).map_err(|e| format!("sqlite open: {e}"))?;
+    pub fn open(path: &Path) -> Result<Self, WriteError> {
+        let conn =
+            Connection::open(path).map_err(|e| WriteError(format!("open {}: {e}", path.display())))?;
 
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
              PRAGMA synchronous=NORMAL;
              PRAGMA cache_size=-64000;",
         )
-        .map_err(|e| format!("sqlite pragmas: {e}"))?;
+        .map_err(|e| WriteError(format!("pragmas: {e}")))?;
 
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS blocks (
@@ -38,30 +39,36 @@ impl SqliteStore {
                 orchard_actions     INTEGER NOT NULL
             );",
         )
-        .map_err(|e| format!("sqlite create table: {e}"))?;
+        .map_err(|e| WriteError(format!("create table: {e}")))?;
 
         Ok(Self { conn })
     }
 }
 
 impl IndexStore for SqliteStore {
-    fn last_height(&self) -> Result<Option<u32>, String> {
+    fn last_height(&self) -> Result<Option<u32>, ReadError> {
         self.conn
             .query_row("SELECT MAX(height) FROM blocks", [], |row| row.get(0))
-            .map_err(|e| format!("sqlite last_height: {e}"))
+            .map_err(|e| ReadError(e.to_string()))
     }
 
-    fn insert_batch(&mut self, profiles: &[BlockProfile]) -> Result<(), String> {
+    fn block_count(&self) -> Result<u64, ReadError> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM blocks", [], |row| row.get(0))
+            .map_err(|e| ReadError(e.to_string()))
+    }
+
+    fn insert_batch(&mut self, profiles: &[BlockProfile]) -> Result<(), WriteError> {
         let tx = self
             .conn
             .transaction()
-            .map_err(|e| format!("sqlite begin: {e}"))?;
+            .map_err(|e| WriteError(format!("begin: {e}")))?;
         {
             let mut stmt = tx
                 .prepare_cached(
                     "INSERT OR REPLACE INTO blocks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 )
-                .map_err(|e| format!("sqlite prepare: {e}"))?;
+                .map_err(|e| WriteError(format!("prepare: {e}")))?;
             for bp in profiles {
                 stmt.execute(params![
                     bp.height,
@@ -79,19 +86,13 @@ impl IndexStore for SqliteStore {
                     bp.orchard_txs,
                     bp.orchard_actions,
                 ])
-                .map_err(|e| format!("sqlite insert height {}: {e}", bp.height))?;
+                .map_err(|e| WriteError(format!("insert height {}: {e}", bp.height)))?;
             }
         }
-        tx.commit().map_err(|e| format!("sqlite commit: {e}"))
+        tx.commit().map_err(|e| WriteError(format!("commit: {e}")))
     }
 
-    fn block_count(&self) -> Result<u64, String> {
-        self.conn
-            .query_row("SELECT COUNT(*) FROM blocks", [], |row| row.get(0))
-            .map_err(|e| format!("sqlite block_count: {e}"))
-    }
-
-    fn range_profile(&self, start: u32, end: u32) -> Result<RangeProfile, String> {
+    fn range_profile(&self, start: u32, end: u32) -> Result<RangeProfile, ReadError> {
         self.conn
             .query_row(
                 "SELECT
@@ -130,6 +131,6 @@ impl IndexStore for SqliteStore {
                     })
                 },
             )
-            .map_err(|e| format!("sqlite range_profile: {e}"))
+            .map_err(|e| ReadError(e.to_string()))
     }
 }

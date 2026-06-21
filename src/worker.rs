@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use crate::model::BlockProfile;
-use crate::profiler::BlockProfiler;
-use crate::source::ChainSource;
+use crate::profiler::{BlockProfiler, ParseError};
+use crate::source::{ChainSource, SourceError};
 
 /// Fixed-size thread pool with persistent connections.
 ///
@@ -14,8 +14,20 @@ use crate::source::ChainSource;
 /// exhaustion.
 pub struct WorkerPool {
     work_tx: mpsc::Sender<u32>,
-    result_rx: mpsc::Receiver<Result<BlockProfile, String>>,
+    result_rx: mpsc::Receiver<Result<BlockProfile, WorkerError>>,
     _workers: Vec<JoinHandle<()>>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum WorkerError {
+    #[error(transparent)]
+    Source(#[from] SourceError),
+
+    #[error(transparent)]
+    Parse(#[from] ParseError),
+
+    #[error("worker pool shut down")]
+    PoolShutdown,
 }
 
 impl WorkerPool {
@@ -35,18 +47,19 @@ impl WorkerPool {
                 let source = source.clone();
                 let profiler = profiler.clone();
 
-                thread::spawn(move || {
-                    loop {
-                        let height = match work_rx.lock().unwrap().recv() {
-                            Ok(h) => h,
-                            Err(_) => return,
-                        };
-                        let result = source
-                            .raw_block(height)
-                            .and_then(|raw| profiler.profile(&raw, height));
-                        if result_tx.send(result).is_err() {
-                            return;
-                        }
+                thread::spawn(move || loop {
+                    let height = match work_rx.lock().unwrap().recv() {
+                        Ok(h) => h,
+                        Err(_) => return,
+                    };
+                    let result = source
+                        .raw_block(height)
+                        .map_err(WorkerError::from)
+                        .and_then(|raw| {
+                            profiler.profile(&raw, height).map_err(WorkerError::from)
+                        });
+                    if result_tx.send(result).is_err() {
+                        return;
                     }
                 })
             })
@@ -59,11 +72,11 @@ impl WorkerPool {
         }
     }
 
-    pub fn fetch_batch(&self, start: u32, count: u32) -> Result<Vec<BlockProfile>, String> {
+    pub fn fetch_batch(&self, start: u32, count: u32) -> Result<Vec<BlockProfile>, WorkerError> {
         for height in start..start + count {
             self.work_tx
                 .send(height)
-                .map_err(|_| "worker pool shut down".to_string())?;
+                .map_err(|_| WorkerError::PoolShutdown)?;
         }
 
         let mut results = Vec::with_capacity(count as usize);
@@ -71,7 +84,7 @@ impl WorkerPool {
             results.push(
                 self.result_rx
                     .recv()
-                    .map_err(|_| "worker pool shut down".to_string())??,
+                    .map_err(|_| WorkerError::PoolShutdown)??,
             );
         }
 

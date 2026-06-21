@@ -10,14 +10,14 @@
 
 use std::io::{self, Cursor, Read};
 
-use super::BlockProfiler;
+use super::{BlockProfiler, ParseError};
 use crate::model::BlockProfile;
 
 pub struct AdHocProfiler;
 
 impl BlockProfiler for AdHocProfiler {
-    fn profile(&self, raw: &[u8], height: u32) -> Result<BlockProfile, String> {
-        parse_block(raw, height)
+    fn profile(&self, raw: &[u8], height: u32) -> Result<BlockProfile, ParseError> {
+        parse_block(raw, height).map_err(|detail| ParseError { height, detail })
     }
 }
 

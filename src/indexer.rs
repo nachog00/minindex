@@ -14,13 +14,21 @@ pub fn run(
     num_workers: u32,
     batch_size: u32,
 ) {
-    let start = store
-        .last_height()
-        .expect("failed to query last height")
-        .map(|h| h + 1)
-        .unwrap_or(0);
+    let start = match store.last_height() {
+        Ok(h) => h.map(|h| h + 1).unwrap_or(0),
+        Err(e) => {
+            error!(error = %e, "failed to query last height");
+            std::process::exit(1);
+        }
+    };
 
-    let tip = source.tip_height().expect("failed to get chain tip");
+    let tip = match source.tip_height() {
+        Ok(t) => t,
+        Err(e) => {
+            error!(error = %e, "failed to get chain tip");
+            std::process::exit(1);
+        }
+    };
 
     if start > tip {
         info!(tip, "already at tip, nothing to do");
